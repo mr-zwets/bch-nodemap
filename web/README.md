@@ -29,19 +29,22 @@ HTML and JSON; the nodes page is ~550 kB uncompressed, ~55 kB gzipped.
 
 ## API
 
-All `GET`, JSON. `network` query param defaults to `mainnet`. Errors: `{ statusCode, statusMessage }` with 400/404/503.
+All `GET`, JSON. `network` query param defaults to `mainnet`. `tor=1` on the snapshot summary, nodes and history
+routes counts onion (Tor) nodes too; by default they are left out, because a node that listens on both an IP and an
+onion address would be counted twice (`/api/nodes` also includes them when `net=onion`). Errors: `{ statusCode, statusMessage }` with 400/404/503.
 
 | Route | Params | Returns |
 |---|---|---|
-| `/api/snapshots/latest` | `network` | `SnapshotSummary` of the newest snapshot |
-| `/api/snapshots/:id` | | `SnapshotSummary` |
-| `/api/snapshots` | `page`, `per_page` (≤500), `source`, `from`, `to` | `{ total, page, perPage, items: [{id, takenAt, source, reachable}] }` |
-| `/api/nodes` | `snapshot=latest\|<id>`, `q`, `country`, `ua` (substring), `ua_base` (UA without BIP14 comment, exact), `impl`, `provider`, `status` (comma list), `net`, `sort`, `dir`, `limit`, `offset` | `{ snapshot, tip, heightsReliable, total, nodes: NodeRow[] }` |
-| `/api/history` | `metric=reachable\|implementation\|version\|provider`, `bucket=auto\|day\|week`, `from`, `to`, `top` (1–8), `impl=bchn\|bchu\|all`, `level=line\|full` | `{ points, series, gaps, sources, aggregation }` |
+| `/api/snapshots/latest` | `network`, `tor` | `SnapshotSummary` of the newest snapshot |
+| `/api/snapshots/:id` | `tor` | `SnapshotSummary` |
+| `/api/snapshots` | `page`, `per_page` (≤500), `source`, `from`, `to` | `{ total, page, perPage, items: [{id, takenAt, source, reachable, reachableOnion}] }` |
+| `/api/nodes` | `snapshot=latest\|<id>`, `q`, `country`, `ua` (substring), `ua_base` (UA without BIP14 comment, exact), `impl`, `provider`, `status` (comma list), `net`, `tor`, `sort`, `dir`, `limit`, `offset` | `{ snapshot, tor, tip, heightsReliable, total, nodes: NodeRow[] }` |
+| `/api/history` | `metric=reachable\|implementation\|version\|provider`, `bucket=auto\|day\|week`, `from`, `to`, `top` (1–8), `impl=bchn\|bchu\|all`, `level=line\|full`, `tor` | `{ points, series, gaps, sources, aggregation }` |
 
 Types are in `shared/types/api.ts`.
 
-`SnapshotSummary` = snapshot meta, `tip`, `consensus` counts, and breakdowns `byUserAgent` (comment stripped,
+`SnapshotSummary` = snapshot meta (`reachable` there always includes onion nodes, `reachableOnion` says how many),
+`tor` (`{ nodes, included }`), `reachable` (the count for this request), `tip`, `consensus` counts, and breakdowns `byUserAgent` (comment stripped,
 as cashnodes showed it), `byUserAgentRaw`, `byImplementation` and `byVersion` (with per-status counts),
 `byCountry`, `byNet` (ipv4/ipv6/onion/…), `byProvider` (normalised hosting provider), `byOrg` (raw AS org + ASN),
 `heights`.
@@ -57,9 +60,9 @@ as cashnodes showed it), `byUserAgentRaw`, `byImplementation` and `byVersion` (w
   Archive (`cashnodes`) snapshots kept long-lived connections, so their heights can be stale (`heightsReliable=false`).
 * **Provider** ("Network" tab): `shared/utils/provider.ts`. Case-insensitive patterns plus well-known ASNs merge the
   entities of one company across MaxMind (archive) and DB-IP (crawler) names; unmatched orgs keep their shortened
-  name; null org → `Unknown`.
+  name; null org → `Unknown`; onion nodes → `Tor network`.
 * **History aggregation**: buckets are UTC days or ISO weeks (`auto` = day for ≤ 400 days, else week).
-  `reachable`: mean / min / max of `snapshots.reachable` over all snapshots in the bucket.
+  `reachable`: mean / min / max of `snapshots.reachable` (minus `reachable_onion` unless `tor=1`) over all snapshots in the bucket.
   `implementation` / `version` / `provider`: one representative snapshot per bucket — the latest one, crawler
   preferred over cashnodes — whose rows are counted (cost scales with buckets, not rows). Values are node
   counts; divide by `points[i].total` for shares. Holes longer than 7 days (day buckets) or 3 weeks (week buckets)

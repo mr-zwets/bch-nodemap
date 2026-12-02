@@ -45,7 +45,11 @@ export DEBIAN_FRONTEND=noninteractive
 
 echo "== packages"
 apt-get update -q >/dev/null
-apt-get install -y -q git >/dev/null
+# tor: the crawler reaches .onion nodes through its SOCKS port (127.0.0.1:9050).
+# Debian's default torrc is a client only: no ORPort, so it relays nothing for
+# others, and it accepts SOCKS connections from this machine alone.
+apt-get install -y -q git tor >/dev/null
+systemctl enable --now tor.service >/dev/null 2>&1
 
 if ! /usr/local/go/bin/go version 2>/dev/null | grep -q "go$GO_VERSION "; then
   echo "== Go $GO_VERSION"
