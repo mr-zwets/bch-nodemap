@@ -17,12 +17,12 @@ It is a successor to Bitcoin Unlimited's [cashnodes](https://gitlab.com/bitcoinu
 
 ## How the crawler works
 
-1. Start from DNS seeds (the list BCHN ships) plus every node seen reachable in the last 7 days.
+1. Start from DNS seeds (the list BCHN ships, plus BCHD's for testnet4 and chipnet) plus every node seen reachable in the last 7 days.
 2. For each endpoint: TCP connect, `version` → `sendaddrv2` → `verack` → `getaddr`, collect `addr`/`addrv2` replies, then disconnect. No blocks or transactions are downloaded, so no synced node is needed.
 3. Queue every newly learned, routable address seen in the last 24h; repeat until nothing new turns up (~1 min for mainnet with 500 workers).
 4. Drop nodes of other chains that share the network magic (`Bitcoin ABC`/eCash, `Bitcoin SV`, `Lotus`), add GeoIP and reverse DNS, store the snapshot.
 
-Onion (Tor v3) nodes are probed when `-tor 127.0.0.1:9050` is given; I2P/CJDNS addresses are counted as discovered but not probed.
+Onion (Tor v3) nodes are probed when `-tor 127.0.0.1:9050` points at a Tor client's SOCKS port (the VPS setup installs one); without it they are only counted as discovered, like I2P/CJDNS addresses, which are never probed. Onion probes run on their own small pool (`-tor-workers`, default 8) with a 45 s dial timeout and two attempts, because a circuit to a hidden service is slow to build and often fails the first time. The onion phase gets 4 minutes per crawl; onion addresses still queued after that are skipped (and logged), so made-up addresses in gossip cannot stall a crawl. A snapshot is saved once both pools are done, so with onion nodes a crawl takes longer than the clearnet minute. Their latency is that of the Tor circuit, and they have no GeoIP data.
 
 ## Local development
 
@@ -42,7 +42,7 @@ crawler/bin/import-cashnodes         # import whatever has been downloaded (idem
 scripts/db.sh psql           # poke at the data
 ```
 
-Useful crawler flags: `-network mainnet|testnet4|chipnet|regtest`, `-dry-run`, `-debug`, `-connect host:port,...`, `-no-dns-seeds`, `-workers`, `-tor`. Regtest example against a local node: `crawler/bin/crawler -network regtest -no-dns-seeds -connect 127.0.0.1:18444 -once -dry-run -debug` (use the port your regtest node listens on).
+Useful crawler flags: `-network mainnet|testnet4|chipnet|regtest`, `-dry-run`, `-debug`, `-connect host:port,...`, `-no-dns-seeds`, `-workers`, `-tor`, `-tor-workers`. Regtest example against a local node: `crawler/bin/crawler -network regtest -no-dns-seeds -connect 127.0.0.1:18444 -once -dry-run -debug` (use the port your regtest node listens on).
 
 Tests: `cd crawler && go test ./...`
 
@@ -67,6 +67,7 @@ The services reach Postgres over its Unix socket with peer auth, so there is no 
 ## Data notes
 
 - `snapshot_nodes.height` is the start height a node reports in its `version` message, so being 0–1 blocks behind is normal. Nodes far behind the tip are most likely stuck at a past network upgrade (e.g. all BCH Unlimited nodes as of Oct 2026).
+- Onion nodes are part of `snapshots.reachable` and counted separately in `snapshots.reachable_onion`. A node that listens on both an IP and an onion address is two rows, and nothing in the protocol links them, so the site and API leave onion nodes out unless asked (`tor=1`, the "Include Tor nodes" switch).
 - GeoIP data by [DB-IP](https://db-ip.com) (CC BY 4.0). MaxMind GeoLite2 `.mmdb` files work as drop-in replacements.
 
 ## License

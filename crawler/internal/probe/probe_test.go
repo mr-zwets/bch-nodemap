@@ -2,12 +2,15 @@ package probe
 
 import (
 	"context"
+	"io"
 	"net"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/wire"
+	"golang.org/x/net/proxy"
 
 	"github.com/bch-nodemap/bch-nodemap/crawler/internal/network"
 )
@@ -141,5 +144,98 @@ func TestProbeChainCheck(t *testing.T) {
 				t.Errorf("got %d addrs, want 4", len(res.Addrs))
 			}
 		})
+	}
+}
+
+// fakeSocks5 is a one-connection SOCKS5 proxy, standing in for a Tor client.
+// It reports the destination it was asked for, forwards to target, and reports
+// the address the first message (our version) claims the peer has.
+func fakeSocks5(t *testing.T, target string) (addr string, askedFor <-chan string, youAddr <-chan net.IP) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	asked, you := make(chan string, 1), make(chan net.IP, 1)
+
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		buf := make([]byte, 262)
+		read := func(n int) []byte {
+			if _, err := io.ReadFull(c, buf[:n]); err != nil {
+				return nil
+			}
+			return buf[:n]
+		}
+		// greeting: version, method count, methods; answer "no authentication"
+		if b := read(2); b == nil || read(int(b[1])) == nil {
+			return
+		}
+		_, _ = c.Write([]byte{5, 0})
+		// request: version, CONNECT, reserved, address type
+		b := read(4)
+		if b == nil {
+			return
+		}
+		dest := "not a domain name"
+		if b[3] == 3 { // a name the proxy resolves itself, as Tor needs for .onion
+			n := read(1)
+			if n == nil {
+				return
+			}
+			host := string(read(int(n[0])))
+			port := read(2)
+			dest = net.JoinHostPort(host, strconv.Itoa(int(port[0])<<8|int(port[1])))
+		}
+		asked <- dest
+		peer, err := net.Dial("tcp", target)
+		if err != nil {
+			return
+		}
+		defer peer.Close()
+		_, _ = c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+
+		msg, _, err := wire.ReadMessage(c, wire.ProtocolVersion, wire.MainNet)
+		if err != nil {
+			return
+		}
+		if v, ok := msg.(*wire.MsgVersion); ok {
+			you <- v.AddrYou.IP
+		}
+		_ = wire.WriteMessage(peer, msg, wire.ProtocolVersion, wire.MainNet)
+		go func() { _, _ = io.Copy(peer, c) }()
+		_, _ = io.Copy(c, peer)
+	}()
+	return ln.Addr().String(), asked, you
+}
+
+// An onion node is reached through a SOCKS5 proxy: the proxy must get the
+// .onion name itself (resolving it locally would leak it to DNS and fail), and
+// the proxy's own address must not be sent to the peer as its address.
+func TestProbeThroughSocks(t *testing.T) {
+	peer, _ := fakePeer(t, wire.MainNet, "/Bitcoin Cash Node:29.2.0/")
+	socks, askedFor, youAddr := fakeSocks5(t, peer)
+	d, err := proxy.SOCKS5("tcp", socks, nil, proxy.Direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Probe(context.Background(), d.(proxy.ContextDialer), torV3Host+":8333", opts(wire.MainNet))
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if res.UserAgent != "/Bitcoin Cash Node:29.2.0/" || len(res.Addrs) != 4 {
+		t.Errorf("unexpected result through the proxy: %+v", res)
+	}
+	if got := <-askedFor; got != torV3Host+":8333" {
+		t.Errorf("proxy was asked for %q, want the onion name", got)
+	}
+	if ip := <-youAddr; !ip.IsUnspecified() {
+		t.Errorf("version names the peer as %v, want the unspecified address", ip)
 	}
 }

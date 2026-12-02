@@ -6,7 +6,8 @@ import { implShort, parseUserAgent } from '#shared/utils/ua'
 const route = useRoute()
 const snapshotId = computed(() => (typeof route.query.snapshot === 'string' && /^\d+$/.test(route.query.snapshot) ? route.query.snapshot : null))
 const url = computed(() => (snapshotId.value ? `/api/snapshots/${snapshotId.value}` : '/api/snapshots/latest'))
-const { data, error } = await useFetch<SnapshotSummary>(url)
+const { torQuery } = useIncludeTor()
+const { data, error } = await useFetch<SnapshotSummary>(url, { query: torQuery })
 if (error.value?.statusCode === 404 && snapshotId.value) {
   throw createError({ statusCode: 404, statusMessage: `Snapshot ${snapshotId.value} not found`, fatal: true })
 }
@@ -117,7 +118,7 @@ function uaRelease(ua: string) {
       <div class="hero-main">
         <p class="eyebrow">Bitcoin Cash · {{ s.snapshot.network }}</p>
         <h1 class="count">
-          <span class="n">{{ fmtInt(s.snapshot.reachable) }}</span>
+          <span class="n">{{ fmtInt(s.reachable) }}</span>
           <span class="unit">reachable nodes</span>
         </h1>
         <p class="meta">
@@ -126,6 +127,7 @@ function uaRelease(ua: string) {
           <span v-if="s.snapshot.discovered" class="muted">· {{ fmtInt(s.snapshot.discovered) }} addresses discovered</span>
           <span v-if="s.snapshot.durationMs" class="muted">· {{ Math.round(s.snapshot.durationMs / 1000) }} s</span>
         </p>
+        <p v-if="s.tor.nodes" class="tor-row"><TorToggle :count="s.tor.nodes" /></p>
         <p v-if="s.snapshot.source === 'cashnodes'" class="archive-note">
           Archived snapshot from Bitcoin Unlimited’s cashnodes crawler.
           <NuxtLink to="/">Back to the latest crawl</NuxtLink>
@@ -282,6 +284,7 @@ function uaRelease(ua: string) {
 .count .n { font-size: clamp(3.4rem, 9vw, 5.6rem); font-weight: 700; letter-spacing: -0.04em; line-height: 0.95; }
 .count .unit { font-size: 1.25rem; font-weight: 500; color: var(--ink-2); }
 .meta { margin: 0; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 0 6px; }
+.tor-row { margin: 10px 0 0; }
 .archive-note { margin: 10px 0 0; padding: 8px 12px; background: var(--accent-wash); border-radius: var(--radius); font-size: 0.9rem; }
 .jump { margin-top: auto; padding-top: 20px; display: flex; gap: 18px; flex-wrap: wrap; font-weight: 550; }
 .jump a { text-decoration: none; }

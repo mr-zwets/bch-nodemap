@@ -1,14 +1,16 @@
 [Unit]
 Description=bch-nodemap crawler (one snapshot every 10 min)
-After=network-online.target postgresql.service
-Wants=network-online.target postgresql.service
+After=network-online.target postgresql.service tor@default.service
+Wants=network-online.target postgresql.service tor@default.service
 
 [Service]
 User=nodemap
 Group=nodemap
 WorkingDirectory=/opt/bch-nodemap
 Environment=DATABASE_URL=postgres://nodemap@/nodemap?host=/var/run/postgresql
-ExecStart=/opt/bch-nodemap/crawler/bin/crawler -network mainnet -interval 10m
+# -tor: the local Tor client's SOCKS port (setup.sh installs it), used only to
+# reach .onion nodes. If Tor is down those nodes just count as unreachable.
+ExecStart=/opt/bch-nodemap/crawler/bin/crawler -network mainnet -interval 10m -tor 127.0.0.1:9050
 # up to 500 concurrent peer connections
 LimitNOFILE=65536
 Restart=always

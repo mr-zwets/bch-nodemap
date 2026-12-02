@@ -1,6 +1,6 @@
 import type { HistoryBucket, HistoryMetric, HistoryPoint, HistoryResponse, HistorySeries, SnapshotSource } from '#shared/types/api'
 import { implShort, parseUserAgent, VERSIONED_IMPLEMENTATIONS } from '#shared/utils/ua'
-import { providerOf, UNKNOWN_PROVIDER } from '#shared/utils/provider'
+import { providerOf, TOR_ORG, UNKNOWN_PROVIDER } from '#shared/utils/provider'
 
 const DAY = 86_400_000
 /** A hole between consecutive points longer than this is reported as a gap (line break). */
@@ -8,7 +8,7 @@ const GAP_THRESHOLD: Record<HistoryBucket, number> = { day: 7 * DAY, week: 3 * 7
 
 const AGGREGATION = {
   reachable:
-    'Per bucket (UTC day / ISO week): mean of snapshots.reachable over every snapshot in the bucket, with min and max. When both sources fall in one bucket only crawler snapshots are used.',
+    'Per bucket (UTC day / ISO week): mean of snapshots.reachable (minus reachable_onion unless tor=1) over every snapshot in the bucket, with min and max. When both sources fall in one bucket only crawler snapshots are used.',
   breakdown:
     'Per bucket (UTC day / ISO week): one representative snapshot, the latest one in the bucket (crawler preferred over cashnodes), whose node rows are counted. Values are node counts; divide by point.total for shares.',
 }
@@ -25,7 +25,8 @@ const AGGREGATION = {
  *
  * Params: bucket=day|week (default: day for ranges up to ~13 months, else week),
  *         from, to (ISO dates), top (version/provider, 1-8, default 6),
- *         impl (version only: bchn|bchu|all, default all), level (version only: line|full)
+ *         impl (version only: bchn|bchu|all, default all), level (version only: line|full),
+ *         tor (1 counts onion nodes too; default 0, see includeTor)
  */
 export default defineCachedEventHandler(
   async (event): Promise<HistoryResponse> => {
@@ -47,7 +48,10 @@ export default defineCachedEventHandler(
       const hi = span[0]?.hi ? new Date(span[0].hi).getTime() : 0
       bucket = hi - lo > 400 * DAY ? 'week' : 'day'
     }
-    const range = [net, bucket, from ?? null, to ?? null]
+    const tor = includeTor(q)
+    const range = [net, bucket, from ?? null, to ?? null, tor]
+    // $5: count onion nodes too
+    const reachable = `greatest(0, reachable - case when $5::boolean then 0 else reachable_onion end)`
     const rangeWhere = `network = $1 and ($3::timestamptz is null or taken_at >= $3) and ($4::timestamptz is null or taken_at < $4)`
 
     let points: HistoryPoint[]
@@ -57,7 +61,7 @@ export default defineCachedEventHandler(
       // snapshots table only: cheap even at hundreds of thousands of rows.
       const rows = await query<{ b: Date; source: SnapshotSource; n: number; avg: number; mn: number; mx: number }>(
         `select date_trunc($2, taken_at, 'UTC') as b, source, count(*)::int as n,
-                avg(reachable)::float8 as avg, min(reachable) as mn, max(reachable) as mx
+                avg(${reachable})::float8 as avg, min(${reachable}) as mn, max(${reachable}) as mx
            from snapshots where ${rangeWhere}
           group by 1, 2 order by 1, (source = 'crawler') desc`,
         range,
@@ -92,12 +96,12 @@ export default defineCachedEventHandler(
            from reps r
            left join lateral (
              -- per representative snapshot: primary-key range scan on snapshot_nodes
-             select ${metric === 'provider' ? 'org as k, asn' : 'user_agent as k, null::int as asn'}, count(*)::int as c
-               from snapshot_nodes where snapshot_id = r.id
+             select ${metric === 'provider' ? `case when net = 'onion' then $6 else org end as k, asn` : 'user_agent as k, null::int as asn'}, count(*)::int as c
+               from snapshot_nodes where snapshot_id = r.id and ($5::boolean or net <> 'onion')
               group by 1, 2
            ) x on true
           order by r.b`,
-        range,
+        metric === 'provider' ? [...range, TOR_ORG] : range,
       )
 
       const index = new Map<number, number>()
@@ -188,6 +192,7 @@ export default defineCachedEventHandler(
 
     return {
       network: net,
+      tor,
       metric,
       bucket: bucket as HistoryBucket,
       from: from?.toISOString() ?? null,

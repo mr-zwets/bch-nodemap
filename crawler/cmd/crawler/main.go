@@ -36,6 +36,7 @@ func main() {
 		connect   = flag.String("connect", "", "comma-separated host:port list to start from (in addition to seeds)")
 		noSeeds   = flag.Bool("no-dns-seeds", false, "do not query DNS seeds")
 		torProxy  = flag.String("tor", "", "SOCKS5 proxy for .onion nodes, e.g. 127.0.0.1:9050")
+		torWork   = flag.Int("tor-workers", 8, "concurrent .onion connections through the -tor proxy")
 		geoCity   = flag.String("geoip-city", env("GEOIP_CITY", ".local/geoip/dbip-city-lite.mmdb"), "city .mmdb (empty to disable)")
 		geoASN    = flag.String("geoip-asn", env("GEOIP_ASN", ".local/geoip/dbip-asn-lite.mmdb"), "ASN .mmdb (empty to disable)")
 		rdns      = flag.Bool("rdns", true, "reverse-resolve hostnames of reachable nodes")
@@ -99,17 +100,24 @@ func main() {
 			fatal(err)
 		}
 		cfg.Tor = d.(proxy.ContextDialer)
+		cfg.TorWorkers = *torWork
+		cfg.TorDialTimeout = 45 * time.Second // circuit to a hidden service, built cold
+		cfg.TorAttempts = 2
+		cfg.TorBudget = 4 * time.Minute // a crawl must end well inside the 10 min interval
 	}
 
 	for {
+		started := time.Now()
 		runOnce(ctx, cfg, db, geodb, *connect, !*noSeeds, *rdns)
 		if *once || ctx.Err() != nil {
 			return
 		}
+		// -interval is between crawl starts, so a longer crawl (onion probes
+		// are slow) does not stretch the snapshot spacing
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(*interval):
+		case <-time.After(time.Until(started.Add(*interval))):
 		}
 	}
 }
@@ -159,7 +167,16 @@ func runOnce(ctx context.Context, cfg crawl.Config, db *store.Store, geodb *geo.
 			slog.Debug("chain unverified", "addr", r.Endpoint, "ua", r.UserAgent, "height", r.Height)
 		}
 	}
-	slog.Info("crawl finished", "reachable", len(res.Reachable), "excluded", excluded,
+	onion := 0
+	for _, r := range res.Reachable {
+		if r.Net == "onion" {
+			onion++
+		}
+	}
+	if res.TorSkipped > 0 {
+		slog.Warn("onion time budget ran out, endpoints not probed", "skipped", res.TorSkipped, "budget", cfg.TorBudget)
+	}
+	slog.Info("crawl finished", "reachable", len(res.Reachable), "onion", onion, "excluded", excluded,
 		"chain_unverified", unverified, "discovered", res.Discovered, "took", res.Duration.Round(time.Second))
 
 	nodes := enrich(ctx, res, geodb, firstSeen, rdns)

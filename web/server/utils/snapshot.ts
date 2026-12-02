@@ -10,9 +10,9 @@ import type {
 } from '#shared/types/api'
 import { consensusStatus, TIP_MIN_NODES, type ConsensusStatus } from '#shared/utils/consensus'
 import { parseUserAgent, EMPTY_UA } from '#shared/utils/ua'
-import { providerOf, stripUaComment } from '#shared/utils/provider'
+import { providerOf, stripUaComment, TOR_ORG } from '#shared/utils/provider'
 
-const META_COLS = `id, taken_at as "takenAt", source, network, reachable, discovered, duration_ms as "durationMs"`
+const META_COLS = `id, taken_at as "takenAt", source, network, reachable, reachable_onion as "reachableOnion", discovered, duration_ms as "durationMs"`
 
 export async function latestSnapshot(network: string): Promise<SnapshotMeta | undefined> {
   const rows = await query<SnapshotMeta>(
@@ -43,7 +43,11 @@ export async function resolveSnapshot(ref: string | undefined, network: string):
 
 export const TIP_RULE = `highest height reported by at least ${TIP_MIN_NODES} nodes (falls back to the maximum height)`
 
-/** Tip of a snapshot: the highest height reported by >= TIP_MIN_NODES nodes. */
+/**
+ * Tip of a snapshot: the highest height reported by >= TIP_MIN_NODES nodes.
+ * Always over every node, onion ones included, so a node's status does not
+ * depend on whether Tor nodes are being counted.
+ */
 export async function snapshotTip(id: number): Promise<number | null> {
   const rows = await query<{ tip: number | null }>(
     `select coalesce(
@@ -62,12 +66,14 @@ export const heightsReliable = (s: SnapshotMeta) => s.source === 'crawler'
 
 const emptyCounts = (): ConsensusCounts => ({ at_tip: 0, behind: 0, stalled: 0, unknown: 0 })
 
-// Snapshot contents never change once written, so summaries are cached by id.
-const summaryCache = new Map<number, SnapshotSummary>()
+// Snapshot contents never change once written, so summaries are cached by id
+// (and by whether onion nodes are counted).
+const summaryCache = new Map<string, SnapshotSummary>()
 const SUMMARY_CACHE_MAX = 256
 
-export async function snapshotSummary(snap: SnapshotMeta): Promise<SnapshotSummary> {
-  const cached = summaryCache.get(snap.id)
+export async function snapshotSummary(snap: SnapshotMeta, includeTor = false): Promise<SnapshotSummary> {
+  const cacheKey = `${snap.id}:${includeTor ? 1 : 0}`
+  const cached = summaryCache.get(cacheKey)
   // A snapshot younger than 2 minutes could still be being written: don't cache it.
   const fresh = Date.now() - new Date(snap.takenAt).getTime() < 120_000
   if (cached) return cached
@@ -88,10 +94,12 @@ export async function snapshotSummary(snap: SnapshotMeta): Promise<SnapshotSumma
     query<Row>(
       `select grouping(user_agent, height, country, net, org, asn) as g,
               user_agent, height, country, net, org, asn, count(*)::int as c
-         from snapshot_nodes
-        where snapshot_id = $1
+         from (select user_agent, height, country, net, asn,
+                      case when net = 'onion' then $3 else org end as org
+                 from snapshot_nodes
+                where snapshot_id = $1 and ($2::boolean or net <> 'onion')) n
         group by grouping sets ((user_agent, height), (country), (net), (org, asn))`,
-      [snap.id],
+      [snap.id, includeTor, TOR_ORG],
     ),
   ])
 
@@ -171,6 +179,8 @@ export async function snapshotSummary(snap: SnapshotMeta): Promise<SnapshotSumma
   const desc = <T extends { count: number; key: string }>(a: T, b: T) => b.count - a.count || a.key.localeCompare(b.key)
   const summary: SnapshotSummary = {
     snapshot: snap,
+    tor: { nodes: snap.reachableOnion, included: includeTor },
+    reachable: includeTor ? snap.reachable : Math.max(0, snap.reachable - snap.reachableOnion),
     nodes,
     tip: { height: tip, rule: TIP_RULE },
     heightsReliable: heightsReliable(snap),
@@ -191,7 +201,7 @@ export async function snapshotSummary(snap: SnapshotMeta): Promise<SnapshotSumma
 
   if (!fresh && nodes > 0) {
     if (summaryCache.size >= SUMMARY_CACHE_MAX) summaryCache.delete(summaryCache.keys().next().value!)
-    summaryCache.set(snap.id, summary)
+    summaryCache.set(cacheKey, summary)
   }
   return summary
 }

@@ -19,7 +19,7 @@ export default defineEventHandler(async (event): Promise<SnapshotListResponse> =
 
   const [items, total] = await Promise.all([
     query<SnapshotListResponse['items'][number]>(
-      `select id, taken_at as "takenAt", source, reachable
+      `select id, taken_at as "takenAt", source, reachable, reachable_onion as "reachableOnion"
          from snapshots where ${w}
         order by taken_at desc
         limit ${perPage} offset ${(page - 1) * perPage}`,

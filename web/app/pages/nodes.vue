@@ -9,7 +9,9 @@ const router = useRouter()
 
 const qs = (k: string) => (typeof route.query[k] === 'string' ? (route.query[k] as string) : '')
 const search = ref(qs('q'))
+const { torQuery } = useIncludeTor()
 const filters = computed(() => ({
+  ...torQuery.value,
   snapshot: qs('snapshot') || 'latest',
   q: qs('q') || undefined,
   country: qs('country') || undefined,
@@ -29,8 +31,9 @@ const { data, error, pending } = await useFetch<NodesResponse>('/api/nodes', {
   }),
 })
 // snapshot summary (cached server-side) supplies the country / implementation option lists
-const { data: summary } = await useFetch<SnapshotSummary>(() =>
-  filters.value.snapshot === 'latest' ? '/api/snapshots/latest' : `/api/snapshots/${filters.value.snapshot}`,
+const { data: summary } = await useFetch<SnapshotSummary>(
+  () => (filters.value.snapshot === 'latest' ? '/api/snapshots/latest' : `/api/snapshots/${filters.value.snapshot}`),
+  { query: torQuery },
 )
 
 function setQuery(patch: Record<string, string | undefined>) {
@@ -125,6 +128,7 @@ const chips = computed(() =>
           <template v-if="data.snapshot.source === 'cashnodes'"> · cashnodes archive (heights may be stale)</template>
         </p>
       </div>
+      <TorToggle v-if="data?.tor.nodes" :count="data.tor.nodes" align="right" />
     </header>
 
     <form class="filters" role="search" @submit.prevent>
@@ -213,7 +217,7 @@ const chips = computed(() =>
 </template>
 
 <style scoped>
-.head { margin-bottom: 16px; }
+.head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
 .head p { margin: 4px 0 0; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .filters .grow { flex: 1 1 260px; }

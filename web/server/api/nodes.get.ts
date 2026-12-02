@@ -1,14 +1,15 @@
 import type { NodeRow, NodesResponse } from '#shared/types/api'
 import { CONSENSUS_STATUSES, consensusStatus, type ConsensusStatus } from '#shared/utils/consensus'
 import { parseUserAgent } from '#shared/utils/ua'
-import { providerOf } from '#shared/utils/provider'
+import { providerOf, TOR_ORG } from '#shared/utils/provider'
 
 const SORTS = ['address', 'ua', 'height', 'country', 'org', 'first_seen', 'latency'] as const
 
 /**
  * Node rows of one snapshot. Text filters run in SQL; implementation and
  * consensus-status filters need the parsed user agent / the tip, so they run
- * here (a snapshot holds hundreds to a few thousand rows).
+ * here (a snapshot holds hundreds to a few thousand rows). Onion (Tor) nodes
+ * are left out unless tor=1 or net=onion.
  */
 export default defineEventHandler(async (event): Promise<NodesResponse> => {
   const q = getQuery(event)
@@ -19,6 +20,8 @@ export default defineEventHandler(async (event): Promise<NodesResponse> => {
   const uaBase = str(q, 'ua_base')
   const provider = str(q, 'provider')
   const net = str(q, 'net')
+  // asking for onion nodes by name includes them whatever tor says
+  const tor = includeTor(q) || net === 'onion'
   const impl = str(q, 'impl')
   const statusParam = str(q, 'status')
   const status = statusParam?.split(',').filter(Boolean) as ConsensusStatus[] | undefined
@@ -42,6 +45,7 @@ export default defineEventHandler(async (event): Promise<NodesResponse> => {
   if (ua) where.push(`user_agent ilike $${params.push(like(ua))}`)
   if (uaBase) where.push(`regexp_replace(user_agent, '\\(.*\\)', '') = $${params.push(uaBase)}`)
   if (net) where.push(`net = $${params.push(net)}`)
+  if (!tor) where.push(`net <> 'onion'`)
 
   type Row = Omit<NodeRow, 'impl' | 'version' | 'status' | 'provider'>
   const [tip, rows] = await Promise.all([
@@ -57,7 +61,7 @@ export default defineEventHandler(async (event): Promise<NodesResponse> => {
 
   let nodes: NodeRow[] = rows.map((r) => {
     const p = parseUserAgent(r.userAgent)
-    return { ...r, impl: p.impl, version: p.version, provider: providerOf(r.org, r.asn), status: consensusStatus(r.height, tip) }
+    return { ...r, impl: p.impl, version: p.version, provider: r.net === 'onion' ? TOR_ORG : providerOf(r.org, r.asn), status: consensusStatus(r.height, tip) }
   })
   if (impl) nodes = nodes.filter((n) => n.impl.toLowerCase() === impl.toLowerCase())
   if (status?.length) nodes = nodes.filter((n) => status.includes(n.status))
@@ -85,6 +89,7 @@ export default defineEventHandler(async (event): Promise<NodesResponse> => {
   setHeader(event, 'cache-control', str(q, 'snapshot') === 'latest' || !str(q, 'snapshot') ? 'no-cache' : 'public, max-age=300')
   return {
     snapshot: snap,
+    tor: { nodes: snap.reachableOnion, included: tor },
     tip,
     heightsReliable: heightsReliable(snap),
     total: nodes.length,
