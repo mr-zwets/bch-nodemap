@@ -22,6 +22,7 @@
   --s-other: #a3a19a;
   --impl-bchd: #24e6aa; /* bchd.cash logo */
   --impl-vcash: #1f6b3a; /* dark forest green */
+  --impl-knuth: #b499fa; /* Knuth purple */
 
   /* status (fixed in both modes) */
   --good: #0ac18e; --warning: #fab219; --critical: #d03b3b; --unknown: #a3a19a;

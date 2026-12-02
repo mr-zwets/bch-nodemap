@@ -7,7 +7,7 @@ const IMPL_SLOT: Record<string, string> = {
   'BCHD': '--impl-bchd', // BCHD logo green
   'Rapids (Flowee fork)': '--s5', // pink
   'Bitcoin Verde': '--s4', // amber
-  'Knuth': '--s3', // brown
+  'Knuth': '--impl-knuth', // Knuth purple
   'Flowee': '--s6', // cyan
   'Vcash': '--impl-vcash', // dark green
 }

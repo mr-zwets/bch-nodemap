@@ -19,7 +19,7 @@ const props = defineProps<{
   slices?: number
 }>()
 
-const IMPL_VARS = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8', '--impl-bchd'] as const
+const IMPL_VARS = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8', '--impl-bchd', '--impl-knuth'] as const
 const v = useThemeVars([...IMPL_VARS, '--s-other', '--rule-strong', '--surface', '--ink'] as const)
 const css = (name: string) => (v.value as Record<string, string>)[name] || ''
 

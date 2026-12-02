@@ -30,7 +30,7 @@ const [reach, impl, ver, prov] = await Promise.all([
   useFetch<HistoryResponse>('/api/history', { query: computed(() => ({ ...baseQuery.value, metric: 'provider', top: 8 })) }),
 ])
 
-const v = useThemeVars(['--surface', '--surface-2', '--ink', '--ink-2', '--ink-3', '--rule', '--rule-strong', '--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8', '--s-other', '--impl-bchd'] as const)
+const v = useThemeVars(['--surface', '--surface-2', '--ink', '--ink-2', '--ink-3', '--rule', '--rule-strong', '--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8', '--s-other', '--impl-bchd', '--impl-knuth'] as const)
 const ready = computed(() => !!v.value['--ink'])
 
 const pct = (c: number | null, t: number | undefined) => (c == null || !t ? null : Math.round((c / t) * 1000) / 10)
