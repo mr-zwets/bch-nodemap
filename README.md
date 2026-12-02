@@ -22,7 +22,7 @@ It is a successor to Bitcoin Unlimited's [cashnodes](https://gitlab.com/bitcoinu
 3. Queue every newly learned, routable address seen in the last 24h; repeat until nothing new turns up (~1 min for mainnet with 500 workers).
 4. Drop nodes of other chains that share the network magic (`Bitcoin ABC`/eCash, `Bitcoin SV`, `Lotus`), add GeoIP and reverse DNS, store the snapshot.
 
-Onion (Tor v3) nodes are probed when `-tor 127.0.0.1:9050` points at a Tor client's SOCKS port (the VPS setup installs one); without it they are only counted as discovered, like I2P/CJDNS addresses, which are never probed. Onion probes run on their own small pool (`-tor-workers`, default 8) with a 45 s dial timeout and two attempts, because a circuit to a hidden service is slow to build and often fails the first time. Their latency is that of the Tor circuit, and they have no GeoIP data.
+Onion (Tor v3) nodes are probed when `-tor 127.0.0.1:9050` points at a Tor client's SOCKS port (the VPS setup installs one); without it they are only counted as discovered, like I2P/CJDNS addresses, which are never probed. Onion probes run on their own small pool (`-tor-workers`, default 8) with a 45 s dial timeout and two attempts, because a circuit to a hidden service is slow to build and often fails the first time. The onion phase gets 4 minutes per crawl; onion addresses still queued after that are skipped (and logged), so made-up addresses in gossip cannot stall a crawl. A snapshot is saved once both pools are done, so with onion nodes a crawl takes longer than the clearnet minute. Their latency is that of the Tor circuit, and they have no GeoIP data.
 
 ## Local development
 

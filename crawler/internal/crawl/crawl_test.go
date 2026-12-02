@@ -75,6 +75,36 @@ func TestCleanUserAgent(t *testing.T) {
 	}
 }
 
+// hangingDialer never connects: it waits for the dial to be cancelled, like a
+// Tor client asked for a hidden service that does not exist.
+type hangingDialer struct{}
+
+func (hangingDialer) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestRunOnionBudget(t *testing.T) {
+	var start []Endpoint
+	for i := range 40 {
+		start = append(start, Endpoint{Host: fmt.Sprintf("dead%d.onion", i), Port: 8333, Net: "onion"})
+	}
+	cfg := Config{
+		Workers: 5, MaxEndpoints: 1000, Direct: hangingDialer{}, Tor: hangingDialer{},
+		TorWorkers: 2, TorAttempts: 2, TorDialTimeout: time.Minute, TorBudget: 100 * time.Millisecond,
+	}
+	began := time.Now()
+	res := Run(context.Background(), cfg, start)
+	// without the budget: 40 endpoints / 2 workers * 2 attempts * 1 min
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("crawl took %v, want it to stop at the 100 ms onion budget", took)
+	}
+	// the two probes under way when the budget ran out were started, the rest skipped
+	if res.TorSkipped != 38 {
+		t.Errorf("skipped %d onion endpoints, want 38", res.TorSkipped)
+	}
+}
+
 // countingDialer refuses every connection and records what it was asked for.
 type countingDialer struct {
 	mu      sync.Mutex

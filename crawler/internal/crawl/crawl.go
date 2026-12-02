@@ -32,9 +32,17 @@ type Config struct {
 	TorWorkers     int           // concurrent .onion probes (at least 1)
 	TorDialTimeout time.Duration // replaces Probe.DialTimeout for .onion; 0 keeps it
 	TorAttempts    int           // tries per .onion endpoint (at least 1)
-	MaxAddrAge     time.Duration // ignore gossiped addresses older than this
-	MaxEndpoints   int           // safety cap on the crawl set
-	AllowPrivate   bool          // accept private/loopback addresses (regtest)
+	// TorBudget bounds the time spent on .onion endpoints, counted from the
+	// start of the crawl; 0 means no limit. A dead onion address costs up to
+	// TorAttempts dial timeouts, and addresses are free to gossip, so without
+	// it one peer announcing a thousand made-up ones would hold a crawl up for
+	// hours. Endpoints still queued when it runs out are skipped. Those the
+	// crawl started from are queued first, so known nodes are probed before
+	// newly gossiped addresses.
+	TorBudget    time.Duration
+	MaxAddrAge   time.Duration // ignore gossiped addresses older than this
+	MaxEndpoints int           // safety cap on the crawl set
+	AllowPrivate bool          // accept private/loopback addresses (regtest)
 	// ExcludeUserAgents drops nodes whose user agent contains any of these
 	// strings (e.g. eCash nodes that share the BCH network magic). Their
 	// gossip is not followed either.
@@ -62,6 +70,7 @@ type Result struct {
 	Reachable  []Reachable
 	Discovered int            // distinct endpoints learned (probed or not)
 	Excluded   map[string]int // user agent -> count, reachable but filtered
+	TorSkipped int            // .onion endpoints not probed because TorBudget ran out
 }
 
 // Run crawls from the given starting endpoints until the frontier is empty.
@@ -74,8 +83,17 @@ func Run(ctx context.Context, cfg Config, start []Endpoint) *Result {
 		pending sync.WaitGroup
 		queue   = make(chan Endpoint, cfg.MaxEndpoints)
 		// .onion endpoints wait here so they never hold up a clearnet worker
-		torQueue = make(chan Endpoint, cfg.MaxEndpoints)
+		torQueue chan Endpoint
 	)
+	if cfg.Tor != nil {
+		torQueue = make(chan Endpoint, cfg.MaxEndpoints)
+	}
+	torCtx := ctx
+	if cfg.TorBudget > 0 {
+		var cancel context.CancelFunc
+		torCtx, cancel = context.WithTimeout(ctx, cfg.TorBudget)
+		defer cancel()
+	}
 
 	enqueue := func(e Endpoint) {
 		mu.Lock()
@@ -100,26 +118,34 @@ func Run(ctx context.Context, cfg Config, start []Endpoint) *Result {
 	}
 
 	var workers sync.WaitGroup
-	work := func(n int, q <-chan Endpoint) {
+	work := func(ctx context.Context, n int, q <-chan Endpoint) {
 		for range n {
 			workers.Add(1)
 			go func() {
 				defer workers.Done()
 				for e := range q {
-					visit(ctx, cfg, e, res, &mu, enqueue)
+					if e.Net == "onion" && ctx.Err() != nil {
+						mu.Lock()
+						res.TorSkipped++
+						mu.Unlock()
+					} else {
+						visit(ctx, cfg, e, res, &mu, enqueue)
+					}
 					pending.Done()
 				}
 			}()
 		}
 	}
-	work(cfg.Workers, queue)
+	work(ctx, cfg.Workers, queue)
 	if cfg.Tor != nil {
-		work(max(cfg.TorWorkers, 1), torQueue)
+		work(torCtx, max(cfg.TorWorkers, 1), torQueue)
 	}
 
 	pending.Wait()
 	close(queue)
-	close(torQueue)
+	if torQueue != nil {
+		close(torQueue)
+	}
 	workers.Wait()
 
 	res.Discovered = len(seen)

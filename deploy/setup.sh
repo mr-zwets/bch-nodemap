@@ -49,7 +49,8 @@ apt-get update -q >/dev/null
 # Debian's default torrc is a client only: no ORPort, so it relays nothing for
 # others, and it accepts SOCKS connections from this machine alone.
 apt-get install -y -q git tor >/dev/null
-systemctl enable --now tor.service >/dev/null 2>&1
+systemctl enable --now tor.service >/dev/null 2>&1 \
+  || echo "   warning: could not start tor; onion nodes will count as unreachable"
 
 if ! /usr/local/go/bin/go version 2>/dev/null | grep -q "go$GO_VERSION "; then
   echo "== Go $GO_VERSION"

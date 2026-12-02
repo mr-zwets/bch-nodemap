@@ -103,17 +103,21 @@ func main() {
 		cfg.TorWorkers = *torWork
 		cfg.TorDialTimeout = 45 * time.Second // circuit to a hidden service, built cold
 		cfg.TorAttempts = 2
+		cfg.TorBudget = 4 * time.Minute // a crawl must end well inside the 10 min interval
 	}
 
 	for {
+		started := time.Now()
 		runOnce(ctx, cfg, db, geodb, *connect, !*noSeeds, *rdns)
 		if *once || ctx.Err() != nil {
 			return
 		}
+		// -interval is between crawl starts, so a longer crawl (onion probes
+		// are slow) does not stretch the snapshot spacing
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(*interval):
+		case <-time.After(time.Until(started.Add(*interval))):
 		}
 	}
 }
@@ -168,6 +172,9 @@ func runOnce(ctx context.Context, cfg crawl.Config, db *store.Store, geodb *geo.
 		if r.Net == "onion" {
 			onion++
 		}
+	}
+	if res.TorSkipped > 0 {
+		slog.Warn("onion time budget ran out, endpoints not probed", "skipped", res.TorSkipped, "budget", cfg.TorBudget)
 	}
 	slog.Info("crawl finished", "reachable", len(res.Reachable), "onion", onion, "excluded", excluded,
 		"chain_unverified", unverified, "discovered", res.Discovered, "took", res.Duration.Round(time.Second))

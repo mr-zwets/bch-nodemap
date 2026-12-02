@@ -5,7 +5,8 @@
 -- linked, which is why the site leaves onion nodes out by default.
 alter table snapshots add column reachable_onion integer not null default 0;
 
--- Backfill: only the cashnodes archive has onion rows before this migration.
+-- Backfill for snapshots that already hold onion rows (an import can; the
+-- crawler never ran with -tor before this migration).
 update snapshots s
    set reachable_onion = c.n
   from (select snapshot_id, count(*)::int as n from snapshot_nodes where net = 'onion' group by 1) c

@@ -51,7 +51,7 @@ export default defineCachedEventHandler(
     const tor = includeTor(q)
     const range = [net, bucket, from ?? null, to ?? null, tor]
     // $5: count onion nodes too
-    const reachable = `(reachable - case when $5::boolean then 0 else reachable_onion end)`
+    const reachable = `greatest(0, reachable - case when $5::boolean then 0 else reachable_onion end)`
     const rangeWhere = `network = $1 and ($3::timestamptz is null or taken_at >= $3) and ($4::timestamptz is null or taken_at < $4)`
 
     let points: HistoryPoint[]
