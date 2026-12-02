@@ -20,14 +20,21 @@ import (
 )
 
 type Config struct {
-	Net          network.Params
-	Workers      int
-	Probe        probe.Options
-	Direct       probe.Dialer
-	Tor          probe.Dialer  // nil disables .onion probing
-	MaxAddrAge   time.Duration // ignore gossiped addresses older than this
-	MaxEndpoints int           // safety cap on the crawl set
-	AllowPrivate bool          // accept private/loopback addresses (regtest)
+	Net     network.Params
+	Workers int
+	Probe   probe.Options
+	Direct  probe.Dialer
+	Tor     probe.Dialer // nil disables .onion probing
+	// Onion probes run on their own small pool: one Tor client builds a
+	// circuit per onion service, and hundreds at once would time each other
+	// out. They also get a longer dial timeout and more than one attempt,
+	// because a first circuit often fails or takes tens of seconds.
+	TorWorkers     int           // concurrent .onion probes (at least 1)
+	TorDialTimeout time.Duration // replaces Probe.DialTimeout for .onion; 0 keeps it
+	TorAttempts    int           // tries per .onion endpoint (at least 1)
+	MaxAddrAge     time.Duration // ignore gossiped addresses older than this
+	MaxEndpoints   int           // safety cap on the crawl set
+	AllowPrivate   bool          // accept private/loopback addresses (regtest)
 	// ExcludeUserAgents drops nodes whose user agent contains any of these
 	// strings (e.g. eCash nodes that share the BCH network magic). Their
 	// gossip is not followed either.
@@ -66,6 +73,8 @@ func Run(ctx context.Context, cfg Config, start []Endpoint) *Result {
 		seen    = map[Endpoint]bool{}
 		pending sync.WaitGroup
 		queue   = make(chan Endpoint, cfg.MaxEndpoints)
+		// .onion endpoints wait here so they never hold up a clearnet worker
+		torQueue = make(chan Endpoint, cfg.MaxEndpoints)
 	)
 
 	enqueue := func(e Endpoint) {
@@ -79,7 +88,11 @@ func Run(ctx context.Context, cfg Config, start []Endpoint) *Result {
 			return // recorded as discovered, but we have no transport for it
 		}
 		pending.Add(1)
-		queue <- e
+		if e.Net == "onion" {
+			torQueue <- e
+		} else {
+			queue <- e
+		}
 	}
 
 	for _, e := range start {
@@ -87,19 +100,26 @@ func Run(ctx context.Context, cfg Config, start []Endpoint) *Result {
 	}
 
 	var workers sync.WaitGroup
-	for range cfg.Workers {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			for e := range queue {
-				visit(ctx, cfg, e, res, &mu, enqueue)
-				pending.Done()
-			}
-		}()
+	work := func(n int, q <-chan Endpoint) {
+		for range n {
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				for e := range q {
+					visit(ctx, cfg, e, res, &mu, enqueue)
+					pending.Done()
+				}
+			}()
+		}
+	}
+	work(cfg.Workers, queue)
+	if cfg.Tor != nil {
+		work(max(cfg.TorWorkers, 1), torQueue)
 	}
 
 	pending.Wait()
 	close(queue)
+	close(torQueue)
 	workers.Wait()
 
 	res.Discovered = len(seen)
@@ -111,11 +131,22 @@ func visit(ctx context.Context, cfg Config, e Endpoint, res *Result, mu *sync.Mu
 	if ctx.Err() != nil {
 		return
 	}
-	dialer := cfg.Direct
+	dialer, opts, attempts := cfg.Direct, cfg.Probe, 1
 	if e.Net == "onion" {
-		dialer = cfg.Tor
+		dialer, attempts = cfg.Tor, max(cfg.TorAttempts, 1)
+		if cfg.TorDialTimeout > 0 {
+			opts.DialTimeout = cfg.TorDialTimeout
+		}
 	}
-	r, err := probe.Probe(ctx, dialer, e.String(), cfg.Probe)
+	var (
+		r   *probe.Result
+		err error
+	)
+	for range attempts {
+		if r, err = probe.Probe(ctx, dialer, e.String(), opts); r != nil || ctx.Err() != nil {
+			break
+		}
+	}
 	if r == nil {
 		slog.Debug("unreachable", "addr", e, "err", err)
 		return

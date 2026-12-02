@@ -103,13 +103,20 @@ func (s *Store) Save(ctx context.Context, snap Snapshot) (int64, error) {
 	}
 	defer tx.Rollback(ctx)
 
+	// counted the same way as reachable (len(snap.Nodes)), so the two subtract cleanly
+	onion := 0
+	for _, n := range snap.Nodes {
+		if n.Net == "onion" {
+			onion++
+		}
+	}
 	var id int64
 	err = tx.QueryRow(ctx, `
-		insert into snapshots (taken_at, source, network, reachable, discovered, duration_ms)
-		values ($1, $2, $3, $4, $5, $6)
+		insert into snapshots (taken_at, source, network, reachable, reachable_onion, discovered, duration_ms)
+		values ($1, $2, $3, $4, $5, $6, $7)
 		on conflict (network, source, taken_at) do nothing
 		returning id`,
-		snap.TakenAt, snap.Source, snap.Network, len(snap.Nodes), snap.Discovered, snap.DurationMs,
+		snap.TakenAt, snap.Source, snap.Network, len(snap.Nodes), onion, snap.Discovered, snap.DurationMs,
 	).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrExists

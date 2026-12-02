@@ -74,9 +74,13 @@ func Probe(ctx context.Context, d Dialer, addr string, o Options) (*Result, erro
 		return wire.WriteMessage(conn, m, wire.ProtocolVersion, o.Magic)
 	}
 
+	// Through a SOCKS proxy the connection's remote address is the proxy, not
+	// the peer, so it is only used when we dialled an IP ourselves.
 	you := wire.NewNetAddressIPPort(net.IPv4zero, 0, 0)
-	if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
-		you = wire.NewNetAddressIPPort(tcp.IP, uint16(tcp.Port), 0)
+	if host, _, err := net.SplitHostPort(addr); err == nil && net.ParseIP(host) != nil {
+		if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+			you = wire.NewNetAddressIPPort(tcp.IP, uint16(tcp.Port), 0)
+		}
 	}
 	me := wire.NewNetAddressIPPort(net.IPv4zero, 0, 0)
 	ver := wire.NewMsgVersion(me, you, rand.Uint64(), 0)
