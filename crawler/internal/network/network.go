@@ -21,7 +21,11 @@ type Params struct {
 	Name        string
 	Magic       wire.BitcoinNet
 	DefaultPort uint16
-	// DNSSeeds mirrors Bitcoin Cash Node's chainparams (v29.1.0).
+	// DNSSeeds mirrors Bitcoin Cash Node's chainparams (v29.1.0), plus the
+	// seeds only BCHD ships (bchd.cash, for testnet4 and chipnet). Checked
+	// against BCHN, BCHD and BCH Unlimited on 2026-12-02: no other mainnet
+	// seeds exist. seed-bch.bitcoinforks.org and seed.bch.loping.net did not
+	// resolve then, but BCHN still lists them, so they stay.
 	DNSSeeds []string
 	// ChainCheck is nil where no other chain shares the magic.
 	ChainCheck *ChainCheck
@@ -66,6 +70,7 @@ var Testnet4 = Params{
 		"seed.tbch4.loping.net",
 		"testnet4-seed.flowee.cash",
 		"testnet4.bitjson.com",
+		"testnet4-seed.bchd.cash",
 	},
 }
 
@@ -76,6 +81,7 @@ var Chipnet = Params{
 	DNSSeeds: []string{
 		"chipnet.bitjson.com",
 		"seed.cbch.loping.net",
+		"chipnet-seed.bchd.cash",
 	},
 }
 
