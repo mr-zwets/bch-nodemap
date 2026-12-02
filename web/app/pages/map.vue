@@ -3,6 +3,8 @@ import type { NodeRow, NodesResponse } from '#shared/types/api'
 import { CONSENSUS_LABEL, CONSENSUS_STATUSES, type ConsensusStatus } from '#shared/utils/consensus'
 
 useHead({ title: 'Map' })
+// Onion (Tor) nodes have no location, so the map never asks for them (the API
+// leaves them out by default) whatever the visitor's "include Tor" choice is.
 // keep only what the map needs so the SSR payload stays small
 const { data, error } = await useFetch<NodesResponse>('/api/nodes', {
   query: { snapshot: 'latest' },
@@ -49,6 +51,7 @@ const showAll = ref(false)
         <p v-if="data" class="muted">
           {{ fmtInt(located.length) }} nodes in {{ byPlace.length }} places · crawl of {{ fmtDateTime(data.snapshot.takenAt) }}
           <template v-if="unlocated"> · {{ unlocated }} without a location</template>
+          <template v-if="data.tor.nodes"> · {{ data.tor.nodes }} Tor {{ data.tor.nodes === 1 ? 'node' : 'nodes' }} not shown (no location)</template>
         </p>
       </div>
       <div class="seg" role="group" aria-label="Colour dots by">

@@ -16,11 +16,12 @@ const RANGES = [
 ] as const
 const rangeId = ref<(typeof RANGES)[number]['id']>('all')
 const bucket = ref<'auto' | 'day' | 'week'>('auto')
+const { torQuery } = useIncludeTor()
 
 const baseQuery = computed(() => {
   const r = RANGES.find((x) => x.id === rangeId.value)!
   const from = r.from === 'recent' ? new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10) : r.from
-  return { bucket: bucket.value, from, to: r.to }
+  return { bucket: bucket.value, from, to: r.to, ...torQuery.value }
 })
 
 const [reach, impl, ver, prov] = await Promise.all([
@@ -176,6 +177,7 @@ const tableOpen = ref(false)
         <div class="seg" role="group" aria-label="Bucket">
           <button v-for="b in ['auto', 'day', 'week'] as const" :key="b" type="button" :aria-pressed="bucket === b" @click="bucket = b">{{ b }}</button>
         </div>
+        <TorToggle />
       </div>
     </header>
 

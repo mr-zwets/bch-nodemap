@@ -9,7 +9,8 @@
  * fallback, by well-known AS numbers, so series line up across sources.
  *
  * Unmatched organisations keep their own (shortened) name; there is no MISC
- * bucket. Rows without an organisation are "Unknown".
+ * bucket. Rows without an organisation are "Unknown"; onion nodes are
+ * "Tor network".
  */
 
 interface Provider {
@@ -60,6 +61,12 @@ const BY_ASN = new Map<number, string>()
 for (const p of PROVIDERS) for (const a of p.asns ?? []) BY_ASN.set(a, p.label)
 
 export const UNKNOWN_PROVIDER = 'Unknown'
+
+/**
+ * Stands in for the AS organisation of onion nodes, which have no IP and so no
+ * hosting provider.
+ */
+export const TOR_ORG = 'Tor network'
 
 const LEGAL_SUFFIX =
   /[\s,]+(llc|l\.l\.c\.|inc\.?|incorporated|gmbh|ag|b\.?v\.?|n\.?v\.?|ltd\.?|limited|pty|plc\.?|s\.?a\.?s?\.?|s\.?r\.?l\.?|sp\. z o\.o\.|d\.o\.o\.|ab|as|oy|aps|kft\.?|corp\.?|corporation|co\.?|company|ltda|pjsc|jsc|ooo|s\.?a\.? de c\.?v\.?)$/i

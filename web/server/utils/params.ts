@@ -33,6 +33,15 @@ export function date(q: Query, key: string): Date | undefined {
   return d
 }
 
+/**
+ * `tor=1` counts onion (Tor) nodes as well. They are left out by default: a
+ * node that listens on both an IP and an onion address shows up as two nodes,
+ * and nothing in the protocol links the two.
+ */
+export function includeTor(q: Query): boolean {
+  return oneOf(q, 'tor', ['0', '1'] as const, '0') === '1'
+}
+
 export function network(event: H3Event): string {
   const n = str(getQuery(event), 'network') ?? 'mainnet'
   if (!/^[a-z0-9]{1,16}$/.test(n)) badRequest('invalid network')

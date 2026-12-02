@@ -7,9 +7,20 @@ export interface SnapshotMeta {
   takenAt: string
   source: SnapshotSource
   network: string
+  /** every node that answered, onion (Tor) nodes included */
   reachable: number
+  /** how many of `reachable` were reached over Tor */
+  reachableOnion: number
   discovered: number | null
   durationMs: number | null
+}
+
+/** Whether a response counts onion (Tor) nodes, and how many the snapshot has. */
+export interface TorInfo {
+  /** onion nodes in the snapshot, whether or not they are counted here */
+  nodes: number
+  /** true when they are counted (`tor=1`) */
+  included: boolean
 }
 
 export interface ConsensusCounts {
@@ -63,7 +74,10 @@ export interface HeightRow {
 
 export interface SnapshotSummary {
   snapshot: SnapshotMeta
-  /** total rows in snapshot_nodes (may differ from snapshot.reachable for imports) */
+  tor: TorInfo
+  /** snapshot.reachable, minus the onion nodes unless they are included */
+  reachable: number
+  /** node rows counted in the breakdowns below (may differ from reachable for imports) */
   nodes: number
   tip: { height: number | null; rule: string }
   /** false for cashnodes imports: their crawler kept long-lived connections, so start heights can be stale */
@@ -89,7 +103,7 @@ export interface SnapshotListResponse {
   page: number
   perPage: number
   total: number
-  items: Array<Pick<SnapshotMeta, 'id' | 'takenAt' | 'source' | 'reachable'>>
+  items: Array<Pick<SnapshotMeta, 'id' | 'takenAt' | 'source' | 'reachable' | 'reachableOnion'>>
 }
 
 export interface NodeRow {
@@ -118,6 +132,8 @@ export interface NodeRow {
 
 export interface NodesResponse {
   snapshot: SnapshotMeta
+  /** onion nodes are also included when the request filters on net=onion */
+  tor: TorInfo
   tip: number | null
   heightsReliable: boolean
   /** rows matching the filters (before limit/offset) */
@@ -151,6 +167,8 @@ export interface HistorySeries {
 
 export interface HistoryResponse {
   network: string
+  /** whether onion (Tor) nodes are counted (`tor=1`) */
+  tor: boolean
   metric: HistoryMetric
   bucket: HistoryBucket
   from: string | null
