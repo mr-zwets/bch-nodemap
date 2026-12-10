@@ -130,11 +130,6 @@ function uaRelease(ua: string) {
           <span v-if="s.snapshot.discovered" class="muted">· {{ fmtInt(s.snapshot.discovered) }} addresses discovered</span>
           <span v-if="s.snapshot.durationMs" class="muted">· {{ Math.round(s.snapshot.durationMs / 1000) }} s</span>
         </p>
-        <p v-if="s.outOfConsensus.count" class="ooc-line small muted">
-          Not counted:
-          <NuxtLink :to="withSnap({ ooc: 'only' })">{{ fmtInt(s.outOfConsensus.count) }} out of consensus</NuxtLink>
-          <InfoTip align="left" label="What out of consensus means" :text="oocHint" />
-        </p>
         <p v-if="s.snapshot.source === 'cashnodes'" class="archive-note">
           Archived snapshot from Bitcoin Unlimited’s cashnodes crawler.
           <NuxtLink to="/">Back to the latest crawl</NuxtLink>
@@ -207,6 +202,10 @@ function uaRelease(ua: string) {
           </tbody>
         </table>
       </div>
+      <p v-if="s.outOfConsensus.count" class="ooc-line small muted">
+        Not counted: <NuxtLink class="quiet" :to="withSnap({ ooc: 'only' })">{{ fmtInt(s.outOfConsensus.count) }} out-of-consensus {{ s.outOfConsensus.count === 1 ? 'node' : 'nodes' }}</NuxtLink>
+        <InfoTip align="left" label="What out of consensus means" :text="oocHint" />
+      </p>
     </section>
 
     <section class="panel tables" aria-labelledby="tables-h">
@@ -291,7 +290,9 @@ function uaRelease(ua: string) {
 .count .n { font-size: clamp(3.4rem, 9vw, 5.6rem); font-weight: 700; letter-spacing: -0.04em; line-height: 0.95; }
 .count .unit { font-size: 1.25rem; font-weight: 500; color: var(--ink-2); }
 .meta { margin: 0; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 0 6px; }
-.ooc-line { margin: 6px 0 0; display: flex; align-items: center; gap: 6px; }
+.ooc-line { margin: 10px 0 0; display: flex; align-items: center; gap: 6px; }
+.quiet { color: inherit; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 2px; }
+.quiet:hover { color: var(--ink); text-decoration-color: currentColor; }
 .archive-note { margin: 10px 0 0; padding: 8px 12px; background: var(--accent-wash); border-radius: var(--radius); font-size: 0.9rem; }
 .jump { margin-top: auto; padding-top: 20px; display: flex; gap: 18px; flex-wrap: wrap; font-weight: 550; }
 .jump a { text-decoration: none; }
