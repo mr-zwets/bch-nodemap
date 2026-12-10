@@ -3,6 +3,8 @@
  * release of its implementation (see server/utils/releases.ts).
  */
 
+import { activeUpgrade, consensusStatus } from './consensus'
+
 export interface Release {
   /** normalised version, e.g. "29.2.0" */
   version: string
@@ -17,27 +19,30 @@ export type ReleaseMap = Record<string, Release>
 export type ReleaseTag = 'latest' | 'dev' | 'out-of-consensus' | null
 
 /**
- * Oldest version per implementation that implements the current network
- * upgrade; older versions reject valid blocks and fall off the chain.
- * `min: null` = no published release supports the current rules.
- * Update this when a network upgrade activates.
+ * Software that does not implement the network upgrade active at `tip` (the
+ * newest upgrade by default). Returns the reason, or null. Version only: an
+ * old node keeps following the chain until the first block that uses the new
+ * rules, so use isOutOfConsensus() to classify a node.
  */
-export const CONSENSUS_MIN: Record<string, { min: string | null; reason: string }> = {
-  'Bitcoin Cash Node': {
-    min: '29.0.0',
-    reason: 'Bitcoin Cash Node before v29.0.0 does not implement the May 15, 2026 network upgrade',
-  },
-  'BCH Unlimited': {
-    min: null,
-    reason: 'No BCH Unlimited release implements the May 2025 and May 2026 network upgrades',
-  },
+export function outOfConsensus(impl: string, version: string, tip?: number | null): string | null {
+  const up = activeUpgrade(tip)
+  if (!up || !(impl in up.min) || !version || !parts(version).length) return null
+  const min = up.min[impl]
+  if (min === null) return `No ${impl} release implements the ${up.label} (${up.detail})`
+  if (min !== undefined && compareVersions(version, min) < 0) return `${impl} ${version} does not implement the ${up.label} (${up.detail}); ${min} or later does`
+  return null
 }
 
-export function outOfConsensus(impl: string, version: string): string | null {
-  const rule = CONSENSUS_MIN[impl]
-  if (!rule || !version || !parts(version).length) return null
-  if (rule.min === null || compareVersions(version, rule.min) < 0) return rule.reason
-  return null
+/**
+ * Out of consensus: runs software without the network upgrade active at the
+ * snapshot's tip AND is not at the tip, i.e. it has (or is about to have)
+ * rejected a block the network accepted. Such nodes are left out of the
+ * counts by default. Needs reliable heights (crawler snapshots).
+ */
+export function isOutOfConsensus(impl: string, version: string, height: number | null | undefined, tip: number | null | undefined): boolean {
+  if (height == null || tip == null) return false
+  if (consensusStatus(height, tip) === 'at_tip') return false
+  return outOfConsensus(impl, version, tip) !== null
 }
 
 /** "BCHunlimited2.1.0.0" / "v29.2.0" -> [2,1,0,0] / [29,2,0] */

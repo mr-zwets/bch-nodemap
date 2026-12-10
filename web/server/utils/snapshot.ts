@@ -11,6 +11,7 @@ import type {
 import { consensusStatus, TIP_MIN_NODES, type ConsensusStatus } from '#shared/utils/consensus'
 import { parseUserAgent, EMPTY_UA } from '#shared/utils/ua'
 import { providerOf, stripUaComment } from '#shared/utils/provider'
+import { isOutOfConsensus } from '#shared/utils/release'
 
 const META_COLS = `id, taken_at as "takenAt", source, network, reachable, discovered, duration_ms as "durationMs"`
 
@@ -72,9 +73,10 @@ export async function snapshotSummary(snap: SnapshotMeta): Promise<SnapshotSumma
   const fresh = Date.now() - new Date(snap.takenAt).getTime() < 120_000
   if (cached) return cached
 
-  // One pass over the snapshot's rows (primary-key range scan) with grouping sets.
+  // One pass over the snapshot's rows (primary-key range scan), grouped by
+  // every column a breakdown needs: out-of-consensus nodes (which depend on
+  // user agent and height) are left out of all of them.
   type Row = {
-    g: number
     user_agent: string | null
     height: number | null
     country: string | null
@@ -86,20 +88,14 @@ export async function snapshotSummary(snap: SnapshotMeta): Promise<SnapshotSumma
   const [tip, rows] = await Promise.all([
     snapshotTip(snap.id),
     query<Row>(
-      `select grouping(user_agent, height, country, net, org, asn) as g,
-              user_agent, height, country, net, org, asn, count(*)::int as c
+      `select user_agent, height, country, net, org, asn, count(*)::int as c
          from snapshot_nodes
         where snapshot_id = $1
-        group by grouping sets ((user_agent, height), (country), (net), (org, asn))`,
+        group by user_agent, height, country, net, org, asn`,
       [snap.id],
     ),
   ])
-
-  // grouping() bitmask over (user_agent, height, country, net, org, asn): 1 = column aggregated away
-  const G_UA_HEIGHT = 0b001111
-  const G_COUNTRY = 0b110111
-  const G_NET = 0b111011
-  const G_ORG = 0b111100
+  const reliable = heightsReliable(snap)
 
   const consensus = emptyCounts()
   const byUA = new Map<string, number>()
@@ -108,88 +104,88 @@ export async function snapshotSummary(snap: SnapshotMeta): Promise<SnapshotSumma
   const byImpl = new Map<string, ImplementationRow>()
   const byVersion = new Map<string, VersionRow>()
   const heights = new Map<string, HeightRow>()
-  const byCountry: Array<{ key: string; count: number }> = []
-  const byNet: Array<{ key: string; count: number }> = []
-  const byOrg: OrgRow[] = []
+  const byCountry = new Map<string, number>()
+  const byNet = new Map<string, number>()
+  const byOrg = new Map<string, OrgRow>()
+  const ooc = new Map<string, number>()
+  let oocCount = 0
   let nodes = 0
+  const add = (m: Map<string, number>, k: string, c: number) => m.set(k, (m.get(k) ?? 0) + c)
 
   for (const r of rows) {
-    switch (r.g) {
-      case G_UA_HEIGHT: {
-        nodes += r.c
-        const status: ConsensusStatus = consensusStatus(r.height, tip)
-        consensus[status] += r.c
-        const ua = r.user_agent || EMPTY_UA
-        byUARaw.set(ua, (byUARaw.get(ua) ?? 0) + r.c)
-        const base = stripUaComment(ua)
-        byUA.set(base, (byUA.get(base) ?? 0) + r.c)
-        const p = parseUserAgent(r.user_agent)
-        const impl = byImpl.get(p.impl) ?? { key: p.impl, count: 0, ...emptyCounts() }
-        impl.count += r.c
-        impl[status] += r.c
-        byImpl.set(p.impl, impl)
-        const vkey = p.version ? `${p.product} ${p.version}` : p.product
-        const ver = byVersion.get(vkey) ?? { key: vkey, impl: p.impl, version: p.version, count: 0, ...emptyCounts() }
-        ver.count += r.c
-        ver[status] += r.c
-        byVersion.set(vkey, ver)
-        const hk = String(r.height)
-        const h = heights.get(hk) ?? {
-          height: r.height,
-          lag: r.height != null && tip != null ? tip - r.height : null,
-          status,
-          count: 0,
-          versions: [],
-        }
-        h.count += r.c
-        const hv = h.versions.find((v) => v.key === vkey)
-        if (hv) hv.count += r.c
-        else h.versions.push({ key: vkey, impl: p.impl, version: p.version, count: r.c })
-        heights.set(hk, h)
-        break
-      }
-      case G_COUNTRY:
-        byCountry.push({ key: r.country ?? 'unknown', count: r.c })
-        break
-      case G_NET:
-        byNet.push({ key: r.net ?? 'unknown', count: r.c })
-        break
-      case G_ORG:
-      {
-        byOrg.push({ key: r.org ?? (r.asn != null ? `AS${r.asn}` : 'unknown'), asn: r.asn, count: r.c })
-        const label = providerOf(r.org, r.asn)
-        const p = byProvider.get(label) ?? { key: label, count: 0, orgs: [], asns: [] }
-        p.count += r.c
-        if (r.org && !p.orgs.includes(r.org)) p.orgs.push(r.org)
-        if (r.asn != null && !p.asns.includes(r.asn)) p.asns.push(r.asn)
-        byProvider.set(label, p)
-        break
-      }
+    const p = parseUserAgent(r.user_agent)
+    const vkey = p.version ? `${p.product} ${p.version}` : p.product
+    if (reliable && isOutOfConsensus(p.impl, p.version, r.height, tip)) {
+      oocCount += r.c
+      add(ooc, vkey, r.c)
+      continue
     }
+    nodes += r.c
+    const status: ConsensusStatus = consensusStatus(r.height, tip)
+    consensus[status] += r.c
+    const ua = r.user_agent || EMPTY_UA
+    add(byUARaw, ua, r.c)
+    add(byUA, stripUaComment(ua), r.c)
+    const impl = byImpl.get(p.impl) ?? { key: p.impl, count: 0, ...emptyCounts() }
+    impl.count += r.c
+    impl[status] += r.c
+    byImpl.set(p.impl, impl)
+    const ver = byVersion.get(vkey) ?? { key: vkey, impl: p.impl, version: p.version, count: 0, ...emptyCounts() }
+    ver.count += r.c
+    ver[status] += r.c
+    byVersion.set(vkey, ver)
+    const hk = String(r.height)
+    const h = heights.get(hk) ?? {
+      height: r.height,
+      lag: r.height != null && tip != null ? tip - r.height : null,
+      status,
+      count: 0,
+      versions: [],
+    }
+    h.count += r.c
+    const hv = h.versions.find((v) => v.key === vkey)
+    if (hv) hv.count += r.c
+    else h.versions.push({ key: vkey, impl: p.impl, version: p.version, count: r.c })
+    heights.set(hk, h)
+
+    add(byCountry, r.country ?? 'unknown', r.c)
+    add(byNet, r.net ?? 'unknown', r.c)
+    const orgKey = r.org ?? (r.asn != null ? `AS${r.asn}` : 'unknown')
+    const o = byOrg.get(`${orgKey}|${r.asn}`) ?? { key: orgKey, asn: r.asn, count: 0 }
+    o.count += r.c
+    byOrg.set(`${orgKey}|${r.asn}`, o)
+    const label = providerOf(r.org, r.asn)
+    const pr = byProvider.get(label) ?? { key: label, count: 0, orgs: [], asns: [] }
+    pr.count += r.c
+    if (r.org && !pr.orgs.includes(r.org)) pr.orgs.push(r.org)
+    if (r.asn != null && !pr.asns.includes(r.asn)) pr.asns.push(r.asn)
+    byProvider.set(label, pr)
   }
+  const counts = (m: Map<string, number>) => [...m].map(([key, count]) => ({ key, count }))
 
   const desc = <T extends { count: number; key: string }>(a: T, b: T) => b.count - a.count || a.key.localeCompare(b.key)
   const summary: SnapshotSummary = {
     snapshot: snap,
     nodes,
     tip: { height: tip, rule: TIP_RULE },
-    heightsReliable: heightsReliable(snap),
+    heightsReliable: reliable,
     consensus,
-    byUserAgent: [...byUA].map(([key, count]) => ({ key, count })).sort(desc),
-    byUserAgentRaw: [...byUARaw].map(([key, count]) => ({ key, count })).sort(desc),
+    outOfConsensus: { count: oocCount, byVersion: counts(ooc).sort(desc) },
+    byUserAgent: counts(byUA).sort(desc),
+    byUserAgentRaw: counts(byUARaw).sort(desc),
     // equal node counts: the implementation with more nodes at the tip first
     byImplementation: [...byImpl.values()].sort((a, b) => b.count - a.count || b.at_tip - a.at_tip || a.key.localeCompare(b.key)),
     byVersion: [...byVersion.values()].sort(desc),
-    byCountry: byCountry.sort(desc),
-    byNet: byNet.sort(desc),
+    byCountry: counts(byCountry).sort(desc),
+    byNet: counts(byNet).sort(desc),
     byProvider: [...byProvider.values()].sort(desc),
-    byOrg: byOrg.sort(desc),
+    byOrg: [...byOrg.values()].sort(desc),
     heights: [...heights.values()]
       .map((h) => ({ ...h, versions: h.versions.sort(desc) }))
       .sort((a, b) => (b.height ?? -1) - (a.height ?? -1)),
   }
 
-  if (!fresh && nodes > 0) {
+  if (!fresh && nodes + oocCount > 0) {
     if (summaryCache.size >= SUMMARY_CACHE_MAX) summaryCache.delete(summaryCache.keys().next().value!)
     summaryCache.set(snap.id, summary)
   }

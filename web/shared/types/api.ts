@@ -63,12 +63,18 @@ export interface HeightRow {
 
 export interface SnapshotSummary {
   snapshot: SnapshotMeta
-  /** total rows in snapshot_nodes (may differ from snapshot.reachable for imports) */
+  /** rows in snapshot_nodes minus the out-of-consensus ones (may differ from snapshot.reachable for imports) */
   nodes: number
   tip: { height: number | null; rule: string }
   /** false for cashnodes imports: their crawler kept long-lived connections, so start heights can be stale */
   heightsReliable: boolean
   consensus: ConsensusCounts
+  /**
+   * Nodes on software without the active network upgrade that are not at the
+   * tip (shared/utils/release.ts isOutOfConsensus). They are left out of
+   * `nodes` and of every breakdown in this summary.
+   */
+  outOfConsensus: { count: number; byVersion: CountRow[] }
   /** user agent with the BIP14 comment stripped, as cashnodes displayed it */
   byUserAgent: CountRow[]
   /** exact user agent strings */
@@ -103,6 +109,8 @@ export interface NodeRow {
   services: number | null
   height: number | null
   status: ConsensusStatus
+  /** see SnapshotSummary.outOfConsensus; hidden from /api/nodes unless ooc=show|only */
+  outOfConsensus: boolean
   firstSeen: string | null
   latencyMs: number | null
   hostname: string | null
@@ -122,6 +130,8 @@ export interface NodesResponse {
   heightsReliable: boolean
   /** rows matching the filters (before limit/offset) */
   total: number
+  /** out-of-consensus rows matching the other filters, whether shown or not */
+  outOfConsensus: number
   limit: number
   offset: number
   nodes: NodeRow[]

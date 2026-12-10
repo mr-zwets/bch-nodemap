@@ -4,8 +4,9 @@ import { CONSENSUS_LABEL, CONSENSUS_STATUSES, type ConsensusStatus } from '#shar
 
 useHead({ title: 'Map' })
 // keep only what the map needs so the SSR payload stays small
+const showOoc = ref(false)
 const { data, error } = await useFetch<NodesResponse>('/api/nodes', {
-  query: { snapshot: 'latest' },
+  query: computed(() => ({ snapshot: 'latest', ooc: showOoc.value ? 'show' : undefined })),
   transform: (r) => ({
     ...r,
     nodes: r.nodes.map((n) => ({ lat: n.lat, lon: n.lon, city: n.city, country: n.country, impl: n.impl, status: n.status }) as NodeRow),
@@ -50,6 +51,11 @@ const showAll = ref(false)
           {{ fmtInt(located.length) }} nodes in {{ byPlace.length }} places · crawl of {{ fmtDateTime(data.snapshot.takenAt) }}
           <template v-if="unlocated"> · {{ unlocated }} without a location</template>
         </p>
+        <label v-if="data && data.outOfConsensus" class="small muted ooc-toggle">
+          <input v-model="showOoc" type="checkbox" />
+          Show {{ fmtInt(data.outOfConsensus) }} out-of-consensus {{ data.outOfConsensus === 1 ? 'node' : 'nodes' }}
+          <InfoTip label="What out of consensus means" text="Software without the current network upgrade that is no longer at the tip: it rejected a block the network accepted. Hidden by default." />
+        </label>
       </div>
       <div class="seg" role="group" aria-label="Colour dots by">
         <button type="button" :aria-pressed="colorBy === 'status'" @click="colorBy = 'status'">Consensus</button>
@@ -103,4 +109,5 @@ const showAll = ref(false)
 .li { display: inline-flex; align-items: center; gap: 6px; }
 .places { margin-top: 20px; }
 .more { margin-top: 10px; }
+.ooc-toggle { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; }
 </style>

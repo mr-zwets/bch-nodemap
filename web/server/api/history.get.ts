@@ -1,6 +1,8 @@
 import type { HistoryBucket, HistoryMetric, HistoryPoint, HistoryResponse, HistorySeries, SnapshotSource } from '#shared/types/api'
 import { implShort, parseUserAgent, VERSIONED_IMPLEMENTATIONS } from '#shared/utils/ua'
 import { providerOf, UNKNOWN_PROVIDER } from '#shared/utils/provider'
+import { tipOf } from '#shared/utils/consensus'
+import { isOutOfConsensus } from '#shared/utils/release'
 
 const DAY = 86_400_000
 /** A hole between consecutive points longer than this is reported as a gap (line break). */
@@ -10,7 +12,7 @@ const AGGREGATION = {
   reachable:
     'Per bucket (UTC day / ISO week): mean of snapshots.reachable over every snapshot in the bucket, with min and max. When both sources fall in one bucket only crawler snapshots are used.',
   breakdown:
-    'Per bucket (UTC day / ISO week): one representative snapshot, the latest one in the bucket (crawler preferred over cashnodes), whose node rows are counted. Values are node counts; divide by point.total for shares.',
+    'Per bucket (UTC day / ISO week): one representative snapshot, the latest one in the bucket (crawler preferred over cashnodes), whose node rows are counted, leaving out out-of-consensus nodes (crawler snapshots only). Values are node counts; divide by point.total for shares.',
 }
 
 /**
@@ -77,7 +79,9 @@ export default defineCachedEventHandler(
         id: number
         source: SnapshotSource
         n: number
-        k: string | null
+        ua: string | null
+        height: number | null
+        org: string | null
         asn: number | null
         c: number
       }>(
@@ -88,13 +92,13 @@ export default defineCachedEventHandler(
            select distinct on (b) b, id, source, count(*) over (partition by b) as n
              from s order by b, (source = 'crawler') desc, taken_at desc
          )
-         select r.b, r.id, r.source, r.n, x.k, x.asn, coalesce(x.c, 0) as c
+         select r.b, r.id, r.source, r.n, x.user_agent as ua, x.height, x.org, x.asn, coalesce(x.c, 0) as c
            from reps r
            left join lateral (
              -- per representative snapshot: primary-key range scan on snapshot_nodes
-             select ${metric === 'provider' ? 'org as k, asn' : 'user_agent as k, null::int as asn'}, count(*)::int as c
+             select user_agent, height, ${metric === 'provider' ? 'org, asn' : 'null::text as org, null::int as asn'}, count(*)::int as c
                from snapshot_nodes where snapshot_id = r.id
-              group by 1, 2
+              group by 1, 2, 3, 4
            ) x on true
           order by r.b`,
         range,
@@ -107,6 +111,12 @@ export default defineCachedEventHandler(
       const versionImpls = versionFilter(str(q, 'impl'))
       const level = oneOf(q, 'level', ['line', 'full'] as const, 'line')
 
+      // tip per crawler snapshot, to leave out-of-consensus nodes out
+      const tips = new Map<number, number | null>()
+      const heightsOf = new Map<number, Array<[number | null, number]>>()
+      for (const r of rows) if (r.source === 'crawler' && r.c) heightsOf.set(r.id, [...(heightsOf.get(r.id) ?? []), [r.height, r.c]])
+      for (const [id, hs] of heightsOf) tips.set(id, tipOf(hs))
+
       for (const r of rows) {
         let i = index.get(r.id)
         if (i === undefined) {
@@ -115,13 +125,14 @@ export default defineCachedEventHandler(
           counts.push(new Map())
         }
         if (r.c === 0) continue
+        const p = parseUserAgent(r.ua)
+        if (r.source === 'crawler' && isOutOfConsensus(p.impl, p.version, r.height, tips.get(r.id))) continue
         points[i]!.total! += r.c
         let key: string
         if (metric === 'provider') {
-          key = providerOf(r.k, r.asn)
+          key = providerOf(r.org, r.asn)
           if (key === UNKNOWN_PROVIDER) key = 'Other'
         } else {
-          const p = parseUserAgent(r.k)
           key = p.impl
           if (metric === 'version') {
             const v = level === 'line' ? p.line : p.version

@@ -19,6 +19,7 @@ const filters = computed(() => ({
   impl: qs('impl') || undefined,
   status: qs('status') || undefined,
   net: qs('net') || undefined,
+  ooc: qs('ooc') || undefined,
 }))
 
 const { data, error, pending } = await useFetch<NodesResponse>('/api/nodes', {
@@ -104,7 +105,8 @@ const cols: Array<{ k: SortKey; label: string; r?: boolean }> = [
   { k: 'firstSeen', label: 'First seen' },
   { k: 'latency', label: 'Latency', r: true },
 ]
-const anyFilter = computed(() => ['q', 'country', 'ua', 'ua_base', 'provider', 'impl', 'status', 'net'].some((k) => qs(k)))
+const anyFilter = computed(() => ['q', 'country', 'ua', 'ua_base', 'provider', 'impl', 'status', 'net', 'ooc'].some((k) => qs(k)))
+const oocMode = computed(() => qs('ooc'))
 const chips = computed(() =>
   [
     { k: 'ua', label: 'User agent contains' },
@@ -124,6 +126,10 @@ const chips = computed(() =>
           · tip {{ fmtInt(data.tip) }}
           <template v-if="data.snapshot.source === 'cashnodes'"> · cashnodes archive (heights may be stale)</template>
         </p>
+        <p v-if="data && data.outOfConsensus && !oocMode" class="muted small ooc-note">
+          {{ fmtInt(data.outOfConsensus) }} out-of-consensus {{ data.outOfConsensus === 1 ? 'node is' : 'nodes are' }} hidden: software without the current network upgrade that is no longer at the tip.
+          <a href="#" @click.prevent="setQuery({ ooc: 'only' })">Show them</a>
+        </p>
       </div>
     </header>
 
@@ -137,6 +143,14 @@ const chips = computed(() =>
         <select :value="qs('status')" @change="setQuery({ status: ($event.target as HTMLSelectElement).value })">
           <option value="">Any status</option>
           <option v-for="st in CONSENSUS_STATUSES" :key="st" :value="st">{{ CONSENSUS_LABEL[st] }}</option>
+        </select>
+      </label>
+      <label>
+        <span class="visually-hidden">Out of consensus</span>
+        <select :value="oocMode" @change="setQuery({ ooc: ($event.target as HTMLSelectElement).value })">
+          <option value="">In consensus</option>
+          <option value="show">Incl. out of consensus</option>
+          <option value="only">Out of consensus only</option>
         </select>
       </label>
       <label>
@@ -191,8 +205,8 @@ const chips = computed(() =>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="n in rows" :key="`${n.address}:${n.port}`" :class="n.status">
-              <td class="c-status"><StatusBadge :status="n.status" /></td>
+            <tr v-for="n in rows" :key="`${n.address}:${n.port}`" :class="[n.status, { ooc: n.outOfConsensus }]">
+              <td class="c-status"><StatusBadge :status="n.status" /><div v-if="n.outOfConsensus" class="sub ooc-label">out of consensus</div></td>
               <td class="mono addr c-addr">
                 {{ endpoint(n.address, n.port) }}
                 <div v-if="n.hostname && n.hostname !== n.address" class="sub" :title="n.hostname">{{ n.hostname }}</div>
@@ -260,4 +274,7 @@ tr.stalled td { background: color-mix(in srgb, var(--critical) 7%, transparent);
 tr.stalled td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
 tr.behind td:first-child { box-shadow: inset 3px 0 0 var(--warning); }
 .flag { margin-right: 6px; }
+.ooc-note { margin-top: 2px; }
+.ooc-label { font-weight: 600; color: var(--ink-2); }
+tr.ooc td { color: var(--ink-2); }
 </style>

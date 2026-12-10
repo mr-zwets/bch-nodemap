@@ -29,6 +29,10 @@ const STATUS_HINT: Record<string, string> = {
   stalled: `More than ${BEHIND_MAX_LAG} blocks behind: stuck, or rejecting the chain (off consensus).`,
   unknown: 'The node did not report a height.',
 }
+const oocHint = computed(() => {
+  const v = (s.value?.outOfConsensus.byVersion ?? []).map((r) => `${r.key} ×${r.count}`).join(', ')
+  return `Nodes on software without the current network upgrade that are no longer at the tip: they rejected a block the network accepted. Left out of every count and chart on this site.${v ? ` Now: ${v}.` : ''}`
+})
 const consensusItems = computed(() =>
   CONSENSUS_STATUSES.map((st) => ({ key: st, label: CONSENSUS_LABEL[st], count: s.value?.consensus[st] ?? 0, color: statusColor(st) })),
 )
@@ -117,7 +121,7 @@ function uaRelease(ua: string) {
       <div class="hero-main">
         <p class="eyebrow">Bitcoin Cash · {{ s.snapshot.network }}</p>
         <h1 class="count">
-          <span class="n">{{ fmtInt(s.snapshot.reachable) }}</span>
+          <span class="n">{{ fmtInt(s.snapshot.reachable - s.outOfConsensus.count) }}</span>
           <span class="unit">reachable nodes</span>
         </h1>
         <p class="meta">
@@ -125,6 +129,11 @@ function uaRelease(ua: string) {
           <span v-if="mounted" class="muted">({{ fmtAgo(s.snapshot.takenAt, now) }})</span>
           <span v-if="s.snapshot.discovered" class="muted">· {{ fmtInt(s.snapshot.discovered) }} addresses discovered</span>
           <span v-if="s.snapshot.durationMs" class="muted">· {{ Math.round(s.snapshot.durationMs / 1000) }} s</span>
+        </p>
+        <p v-if="s.outOfConsensus.count" class="ooc-line small muted">
+          Not counted:
+          <NuxtLink :to="withSnap({ ooc: 'only' })">{{ fmtInt(s.outOfConsensus.count) }} out of consensus</NuxtLink>
+          <InfoTip align="left" label="What out of consensus means" :text="oocHint" />
         </p>
         <p v-if="s.snapshot.source === 'cashnodes'" class="archive-note">
           Archived snapshot from Bitcoin Unlimited’s cashnodes crawler.
@@ -282,6 +291,7 @@ function uaRelease(ua: string) {
 .count .n { font-size: clamp(3.4rem, 9vw, 5.6rem); font-weight: 700; letter-spacing: -0.04em; line-height: 0.95; }
 .count .unit { font-size: 1.25rem; font-weight: 500; color: var(--ink-2); }
 .meta { margin: 0; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 0 6px; }
+.ooc-line { margin: 6px 0 0; display: flex; align-items: center; gap: 6px; }
 .archive-note { margin: 10px 0 0; padding: 8px 12px; background: var(--accent-wash); border-radius: var(--radius); font-size: 0.9rem; }
 .jump { margin-top: auto; padding-top: 20px; display: flex; gap: 18px; flex-wrap: wrap; font-weight: 550; }
 .jump a { text-decoration: none; }
